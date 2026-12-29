@@ -20,7 +20,7 @@ install: >-
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   COMPACT_AT_TOKENS: "150000"
-  HARNESS_MODE: "plan_work_verify"
+  HARNESS_MODE: "intake_work_verify"
   MAX_FIX_ROUNDS: "2"
   PLAN_SHARE: "0.10"
   VERIFY_RESERVE_SHARE: "0.20"

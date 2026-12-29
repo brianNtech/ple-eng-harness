@@ -17,8 +17,12 @@
 Modes (controlled via `HARNESS_MODE` env var for clean ablations):
   - `single`: baseline single-agent loop (identical to `custom-openai`).
   - `plan_work`: read-only intake/planning pass + worker execution.
-  - `plan_work_verify` (default): intake/plan + worker + fresh-context
-    read-only verifier with up to `MAX_FIX_ROUNDS` targeted fix loops.
+  - `plan_work_verify`: intake/plan + worker + fresh-context read-only
+    verifier with up to `MAX_FIX_ROUNDS` targeted fix loops.
+  - `intake_work_verify` (default, v2): zero-LLM-cost deterministic Python
+    intake snapshot (tree + task.md + templates/README + SUPERSEDED warnings)
+    injected directly into the worker, followed by fresh-context read-only
+    verification and targeted fix rounds. Saves ~5-8 LLM turns per task.
 
 The harness persists the extracted plan and checklist to `/tmp/_ple_plan.md`
 inside the task container so requirements survive context compaction, and logs
@@ -34,13 +38,16 @@ from typing import Any
 
 import taskbridge
 
-HARNESS_MODE = os.environ.get("HARNESS_MODE", "plan_work_verify").strip().lower()
+HARNESS_MODE = os.environ.get("HARNESS_MODE", "intake_work_verify").strip().lower()
 MAX_FIX_ROUNDS = int(os.environ.get("MAX_FIX_ROUNDS", "2"))
 PLAN_SHARE = float(os.environ.get("PLAN_SHARE", "0.10"))
+PLAN_MAX_TURNS = int(os.environ.get("PLAN_MAX_TURNS", "12"))
 VERIFY_RESERVE_SHARE = float(os.environ.get("VERIFY_RESERVE_SHARE", "0.20"))
 MIN_STEP_SEC = float(os.environ.get("MIN_STEP_SEC", "120"))
 FINISH_MARGIN_SEC = float(os.environ.get("FINISH_MARGIN_SEC", "180"))
 PLAN_PATH = "/tmp/_ple_plan.md"
+INTAKE_PATH = "/tmp/_ple_intake.txt"
+MAX_INTAKE_CHARS = 18_000
 
 READ_ONLY_TOOL_NAMES = {"bash", "read_file", "mcp_find", "mcp_call"}
 
@@ -54,7 +61,7 @@ Use read-only inspection (`bash` with ls/find/cat/python one-liners, `read_file`
 2. Extract every EXACT deliverable path, filename, file format, and archive/zip structure required by the prompt.
 3. Extract all binding requirements, design criteria, governing codes/standards, units, tolerances, and review comments.
 4. Identify the specific calculations, Python checks, or scripts needed to solve and verify every requirement.
-5. Note any ambiguities, edge cases, or pitfalls (unit conversions, offset grids, revision dates, missing data).
+5. Note any ambiguities, edge cases, or pitfalls (unit conversions, offset grids, revision dates, missing data). Ignore files marked `SUPERSEDED` or inside `90_archive/`/`archive/` unless the prompt or transmittal explicitly cites them.
 
 Reply with a concise, structured markdown plan containing:
 - **Deliverables & Exact Paths**
@@ -74,7 +81,8 @@ Engineering discipline rules:
 2. **Verify source data.** Cross-check drawing callouts, PDF tables, spreadsheet formulas, emails, and spec clauses before applying them. Watch for revisions and conflicting documents.
 3. **Exact deliverables.** Save every required deliverable at the EXACT path, filename, format, and zip structure requested. Avoid leaving stray temp files inside deliverable folders.
 4. **Re-open and verify.** Before replying with your final summary, re-open every deliverable from disk using Python/bash (check file existence, non-zero size, valid ZIP/JSON/IFC/XLSX/DOCX/PDF structure, formulas/values, and every requirement).
-5. **Time awareness.** Keep track of the remaining minutes shown in tool outputs. Produce valid baseline deliverables well before the deadline, then refine.
+5. **Ignore superseded revisions.** Skip files named `SUPERSEDED` or inside `90_archive/`/`archive/` unless the prompt or transmittal explicitly cites them.
+6. **Time awareness.** Keep track of the remaining minutes shown in tool outputs. Produce valid baseline deliverables well before the deadline, then refine.
 
 When complete, reply without calling a tool: give a concise summary of each deliverable, its exact path, key quantitative results, and verification checks passed."""
 
@@ -125,6 +133,77 @@ def _is_pass(verdict: str) -> bool:
   return cleaned in ("", "PASS")
 
 
+async def _build_intake(session: taskbridge.Session) -> str:
+  """Collects a zero-LLM-cost deterministic intake snapshot of the workspace."""
+  cmd = r"""python3 - <<'PY'
+import os, glob
+root = os.getcwd()
+print(f"=== WORKDIR: {root} ===")
+files = []
+superseded = []
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+    rel_dir = os.path.relpath(dirpath, root)
+    if rel_dir.count(os.sep) >= 5:
+        continue
+    for fn in sorted(filenames):
+        if fn.startswith("."):
+            continue
+        full = os.path.join(dirpath, fn)
+        rel = os.path.relpath(full, root)
+        try:
+            sz = os.path.getsize(full)
+        except OSError:
+            sz = -1
+        files.append((rel, sz))
+        up = rel.upper()
+        if "SUPERSEDED" in up or "/90_ARCHIVE/" in f"/{up}/" or up.startswith("90_ARCHIVE/") or "/ARCHIVE/" in f"/{up}/":
+            superseded.append(rel)
+
+print(f"\n=== FILES ({len(files)}) ===")
+for rel, sz in files[:160]:
+    tag = " [ARCHIVE/SUPERSEDED]" if rel in superseded else ""
+    print(f"  {rel} ({sz} B){tag}")
+if len(files) > 160:
+    print(f"  ... ({len(files) - 160} more files omitted)")
+
+if superseded:
+    print(f"\n=== WARNING: {len(superseded)} ARCHIVE/SUPERSEDED FILE(S) ===")
+    print("Do NOT use these unless explicitly cited by task.md or a transmittal.")
+
+for pat in ("task.md", "*/task.md", "templates/README.txt", "*/templates/README.txt", "README.txt", "*/README.txt"):
+    for p in sorted(glob.glob(os.path.join(root, pat))):
+        rel = os.path.relpath(p, root)
+        print(f"\n=== {rel} ===")
+        try:
+            with open(p, "r", encoding="utf-8", errors="replace") as f:
+                txt = f.read(6000)
+            print(txt)
+        except OSError as e:
+            print(f"(could not read: {e})")
+PY"""
+  try:
+    res = await session.exec(cmd, timeout_sec=30)
+    out = (res.get("output") or "").strip()
+    if len(out) > MAX_INTAKE_CHARS:
+      out = out[:MAX_INTAKE_CHARS] + "\n[... intake truncated ...]"
+    if out:
+      try:
+        await session.write_file(INTAKE_PATH, out)
+      except Exception:
+        pass
+    print(
+        f"harness[intake]: deterministic snapshot {len(out)} chars (0 LLM calls)",
+        file=sys.stderr,
+        flush=True,
+    )
+    await session.log(f"harness[intake]: {len(out)} chars")
+    return out
+  except Exception as exc:
+    print(f"harness[intake]: skipped ({exc})", file=sys.stderr, flush=True)
+    return ""
+
+
 async def _run_phase(
     agent: Any,
     system_prompt: str,
@@ -135,6 +214,7 @@ async def _run_phase(
     final: bool = False,
     phase_name: str = "phase",
     keep_messages: bool = False,
+    max_turns: int | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
   """Runs a single tool-calling phase using `agent`'s resilient streaming loop."""
   session = agent.session
@@ -156,11 +236,20 @@ async def _run_phase(
   nudges, head = 0, ""
   turns = 0
   result_text = ""
+  print(f"harness[{phase_name}]: START (max_turns={max_turns or 'unlimited'})", file=sys.stderr, flush=True)
   try:
     while True:
       left = session.time_left()
-      if left is not None and left < agent.finish_margin:
-        result_text = await agent.finish(f"Time is up for phase: {phase_name}.")
+      if (left is not None and left < agent.finish_margin) or (
+          max_turns is not None and turns >= max_turns
+      ):
+        why = (
+            f"Reached {max_turns}-turn cap for phase: {phase_name}."
+            if (max_turns is not None and turns >= max_turns)
+            else f"Time is up for phase: {phase_name}."
+        )
+        print(f"harness[{phase_name}]: WRAP_UP ({why})", file=sys.stderr, flush=True)
+        result_text = await agent.finish(why)
         break
       try:
         reply = await agent.complete(head=head)
@@ -193,6 +282,12 @@ async def _run_phase(
           continue
         if serve.visible(reply.text) or nudges >= 2:
           result_text = text or (session.final_message if final else "")
+          print(
+              f"harness[{phase_name}] t{turns}: REPLY ({len(result_text)} chars)"
+              f" | {result_text[:160].replace(chr(10), ' ')}",
+              file=sys.stderr,
+              flush=True,
+          )
           break
         nudges += 1
         agent.messages.append({
@@ -202,6 +297,12 @@ async def _run_phase(
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
+        preview = str(args)[:180].replace("\n", " ")
+        print(
+            f"harness[{phase_name}] t{turns}: TOOL {call['name']} {preview}",
+            file=sys.stderr,
+            flush=True,
+        )
         if isinstance(args, dict):
           out = await agent.run_tool(call["name"], args)
         else:
@@ -225,7 +326,7 @@ async def _run_phase(
         f"harness[{phase_name}]: turns={turns}, elapsed={elapsed:.1f}s,"
         f" est_prompt_tokens={agent.prompt_tokens}"
     )
-    print(msg, file=sys.stderr)
+    print(msg, file=sys.stderr, flush=True)
     await session.log(msg)
     agent.tools = orig_tools
     agent.finish_margin = orig_margin
@@ -249,10 +350,16 @@ async def run(session: taskbridge.Session, agent_cls: Any) -> str:
   planner = agent_cls(session)
   mcp_desc = await planner.connect_mcp()
 
-  # Phase 1: Read-only Intake & Plan
+  # Phase 1: Zero-cost deterministic intake (and optional LLM Planner)
+  intake = await _build_intake(session)
   plan_stop = _margin(total_left, 1.0 - PLAN_SHARE) if total_left else 0.0
   plan = ""
-  if total_left is None or _has_time(session, plan_stop):
+  if HARNESS_MODE in ("plan_work", "plan_work_verify") and (
+      total_left is None or _has_time(session, plan_stop)
+  ):
+    plan_input = session.instruction
+    if intake:
+      plan_input += f"\n\n## Deterministic Workspace Intake (already collected)\n{intake}"
     plan, _ = await _run_phase(
         planner,
         PLANNER_PROMPT.format(
@@ -260,11 +367,12 @@ async def run(session: taskbridge.Session, agent_cls: Any) -> str:
             mcp=mcp_desc,
             minutes=_format_minutes(session.time_left()),
         ),
-        session.instruction,
+        plan_input,
         tools=_read_only_tools(planner),
         stop_at=plan_stop,
         final=False,
         phase_name="planner",
+        max_turns=PLAN_MAX_TURNS,
     )
     if plan.strip():
       try:
@@ -272,16 +380,22 @@ async def run(session: taskbridge.Session, agent_cls: Any) -> str:
       except Exception as exc:  # best-effort persistence inside container
         await session.log(f"harness: could not save plan to {PLAN_PATH}: {exc}")
 
-  # Phase 2: Worker execution (fresh conversation seeded with task + plan)
+  # Phase 2: Worker execution (fresh conversation seeded with task + intake + plan)
   worker = agent_cls(session)
   worker.tools = planner.tools
   worker.mcp = planner.mcp
+  verify_enabled = HARNESS_MODE in ("plan_work_verify", "intake_work_verify")
   verify_stop = (
       _margin(total_left, VERIFY_RESERVE_SHARE)
-      if (HARNESS_MODE == "plan_work_verify" and total_left)
+      if (verify_enabled and total_left)
       else FINISH_MARGIN_SEC
   )
   worker_user = session.instruction
+  if intake:
+    worker_user += (
+        "\n\n## Deterministic Workspace Intake (already collected — do NOT waste "
+        f"turns re-running ls/find/cat task.md)\n{intake}"
+    )
   if plan.strip():
     worker_user += f"\n\n## Intake Plan & Verification Checklist\n{plan}"
   summary, _ = await _run_phase(
@@ -298,7 +412,7 @@ async def run(session: taskbridge.Session, agent_cls: Any) -> str:
       phase_name="worker",
   )
 
-  if HARNESS_MODE != "plan_work_verify":
+  if not verify_enabled:
     return summary or session.final_message
 
   # Phase 3 & 4: Fresh-context Verification + Targeted Fix Rounds
