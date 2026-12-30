@@ -78,11 +78,12 @@ A structured intake plan follows the task prompt (also saved at `/tmp/_ple_plan.
 
 Engineering discipline rules:
 1. **Never compute by hand.** Write and execute Python scripts for all arithmetic, unit conversions, load paths, sizing, cost rollups, and geometry checks. Print intermediate values with explicit units.
-2. **Verify source data.** Cross-check drawing callouts, PDF tables, spreadsheet formulas, emails, and spec clauses before applying them. Watch for revisions and conflicting documents.
-3. **Exact deliverables.** Save every required deliverable at the EXACT path, filename, format, and zip structure requested. Avoid leaving stray temp files inside deliverable folders.
-4. **Re-open and verify.** Before replying with your final summary, re-open every deliverable from disk using Python/bash (check file existence, non-zero size, valid ZIP/JSON/IFC/XLSX/DOCX/PDF structure, formulas/values, and every requirement).
-5. **Ignore superseded revisions.** Skip files named `SUPERSEDED` or inside `90_archive/`/`archive/` unless the prompt or transmittal explicitly cites them.
-6. **Time awareness.** Keep track of the remaining minutes shown in tool outputs. Produce valid baseline deliverables well before the deadline, then refine.
+2. **Batch file inspection.** Combine reading multiple PDFs, CSVs, XLSX sheets, DXF layers, or IFC entities into ONE Python script instead of spending 5-10 turns running tiny greps on the same file.
+3. **Verify source data.** Cross-check drawing callouts, PDF tables, spreadsheet formulas, emails, and spec clauses before applying them. Watch for revisions and conflicting documents.
+4. **Checkpoint deliverables early.** Write a valid baseline deliverable at the EXACT requested path, filename, format, and zip structure as soon as your core model works, then refine and re-verify it. Avoid leaving stray temp files inside deliverable folders.
+5. **Re-open and verify.** Before replying with your final summary, re-open every deliverable from disk using Python/bash (check file existence, non-zero size, valid ZIP/JSON/IFC/XLSX/DOCX/PDF structure, formulas/values, and every requirement).
+6. **Ignore superseded revisions.** Skip files named `SUPERSEDED` or inside `90_archive/`/`archive/` unless the prompt or transmittal explicitly cites them.
+7. **Time and turn awareness.** Keep track of remaining minutes shown in tool outputs. Be concise and decisive—avoid redundant re-reads so you leave plenty of headroom for verification.
 
 When complete, reply without calling a tool: give a concise summary of each deliverable, its exact path, key quantitative results, and verification checks passed."""
 
@@ -304,6 +305,13 @@ async def _run_phase(
             flush=True,
         )
         if isinstance(args, dict):
+          if call["name"] == "edit_file":
+            if "old_text" not in args and "old_string" in args:
+              args = dict(args)
+              args["old_text"] = args.pop("old_string")
+            if "new_text" not in args and "new_string" in args:
+              args = dict(args)
+              args["new_text"] = args.pop("new_string")
           out = await agent.run_tool(call["name"], args)
         else:
           out = args
