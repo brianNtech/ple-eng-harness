@@ -77,7 +77,7 @@ Your working directory is {workdir}. Time remaining: {minutes} minutes.
 A structured intake plan follows the task prompt (also saved at `/tmp/_ple_plan.md`). Follow it, and update your approach immediately if you discover new facts in the files.
 
 Engineering discipline rules:
-1. **Never compute by hand.** Write and execute Python scripts for all arithmetic, unit conversions, load paths, sizing, cost rollups, and geometry checks. Print intermediate values with explicit units.
+1. **Never compute by hand.** Write and execute Python scripts for all arithmetic, unit conversions, load paths, sizing, cost rollups, and geometry checks. Put multi-line scripts in `.py` files with `write_file` instead of escaping them inside `bash` JSON strings. Print intermediate values with explicit units.
 2. **Batch file inspection.** Combine reading multiple PDFs, CSVs, XLSX sheets, DXF layers, or IFC entities into ONE Python script instead of spending 5-10 turns running tiny greps on the same file.
 3. **Verify source data.** Cross-check drawing callouts, PDF tables, spreadsheet formulas, emails, and spec clauses before applying them. Watch for revisions and conflicting documents.
 4. **Checkpoint deliverables early.** Write a valid baseline deliverable at the EXACT requested path, filename, format, and zip structure as soon as your core model works, then refine and re-verify it. Avoid leaving stray temp files inside deliverable folders.
@@ -323,6 +323,11 @@ async def _run_phase(
           out = await agent.run_tool(call["name"], args)
         else:
           out = args
+          if "not a valid JSON object" in str(out):
+            out += (
+                " Hint: put multi-line Python scripts in a .py file using"
+                " write_file, then run `python3 file.py` via bash."
+            )
         if reply.finish == "length" and isinstance(args, str):
           out += (
               f" Your reply hit the {agent.max_output}-token output limit; write"
