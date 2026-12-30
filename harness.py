@@ -270,7 +270,10 @@ async def _run_phase(
 
       arguments = [serve.parse_arguments(call) for call in reply.calls.values()]
       if reply.text or reply.calls:
-        agent.messages.append(reply.message())
+        msg = reply.message()
+        if msg.get("content") is None:
+          msg["content"] = ""
+        agent.messages.append(msg)
       text = serve.visible(head + reply.text)
       if final and text:
         session.final_message = text
