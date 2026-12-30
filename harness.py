@@ -136,10 +136,15 @@ def _is_pass(verdict: str) -> bool:
 
 async def _build_intake(session: taskbridge.Session) -> str:
   """Collects a zero-LLM-cost deterministic intake snapshot of the workspace."""
-  cmd = r"""python3 - <<'PY'
+  workdir = session.workdir or "."
+  cmd = f"""python3 - <<'PY'
 import os, glob
-root = os.getcwd()
-print(f"=== WORKDIR: {root} ===")
+root = {workdir!r}
+if os.path.isdir(root):
+    os.chdir(root)
+else:
+    root = os.getcwd()
+print(f"=== WORKDIR: {{root}} ===")
 files = []
 superseded = []
 for dirpath, dirnames, filenames in os.walk(root):
@@ -158,30 +163,30 @@ for dirpath, dirnames, filenames in os.walk(root):
             sz = -1
         files.append((rel, sz))
         up = rel.upper()
-        if "SUPERSEDED" in up or "/90_ARCHIVE/" in f"/{up}/" or up.startswith("90_ARCHIVE/") or "/ARCHIVE/" in f"/{up}/":
+        if "SUPERSEDED" in up or "/90_ARCHIVE/" in f"/{{up}}/" or up.startswith("90_ARCHIVE/") or "/ARCHIVE/" in f"/{{up}}/":
             superseded.append(rel)
 
-print(f"\n=== FILES ({len(files)}) ===")
+print(f"\\n=== FILES ({{len(files)}}) ===")
 for rel, sz in files[:160]:
     tag = " [ARCHIVE/SUPERSEDED]" if rel in superseded else ""
-    print(f"  {rel} ({sz} B){tag}")
+    print(f"  {{rel}} ({{sz}} B){{tag}}")
 if len(files) > 160:
-    print(f"  ... ({len(files) - 160} more files omitted)")
+    print(f"  ... ({{len(files) - 160}} more files omitted)")
 
 if superseded:
-    print(f"\n=== WARNING: {len(superseded)} ARCHIVE/SUPERSEDED FILE(S) ===")
+    print(f"\\n=== WARNING: {{len(superseded)}} ARCHIVE/SUPERSEDED FILE(S) ===")
     print("Do NOT use these unless explicitly cited by task.md or a transmittal.")
 
-for pat in ("task.md", "*/task.md", "templates/README.txt", "*/templates/README.txt", "README.txt", "*/README.txt"):
+for pat in ("task.md", "Task.md", "*/task.md", "*/Task.md", "templates/README.txt", "*/templates/README.txt", "README.txt", "*/README.txt"):
     for p in sorted(glob.glob(os.path.join(root, pat))):
         rel = os.path.relpath(p, root)
-        print(f"\n=== {rel} ===")
+        print(f"\\n=== {{rel}} ===")
         try:
             with open(p, "r", encoding="utf-8", errors="replace") as f:
                 txt = f.read(6000)
             print(txt)
         except OSError as e:
-            print(f"(could not read: {e})")
+            print(f"(could not read: {{e}})")
 PY"""
   try:
     res = await session.exec(cmd, timeout_sec=30)
