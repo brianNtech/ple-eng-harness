@@ -51,6 +51,48 @@
       "final_message": "3c3f6affb145ca073a771814ef06a924c693cdc2",
       "deleted": [],
       "skipped": []
+    },
+    "mv-conveyance-study": {
+      "run": "kaggle-mv-conveyance-study-20261231-133307",
+      "trial": "mv-conveyance-study__m7TUvRf",
+      "ended": "ok",
+      "reward": 0.01421,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__electrical_task12_conveyance_study__blind/output/submission.zip": "b442675706e3f5999d2cec4b742135c608c1e887"
+      },
+      "final_message": "f0db7cf9b2fc4db469413383d838cc2c2af26bec",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-hall-device-takeoff": {
+      "run": "kaggle-data-hall-device-takeoff-20261231-134538",
+      "trial": "data-hall-device-takeoff__j2ftPe4",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__electrical_task17_ec_0205_d100__blind/output/submission.zip": "7d3c2d339887135f5b62eb0fb2a90ec914f6390b"
+      },
+      "final_message": "b5ec2a9dbf11429db3836944956fd6dc85a9516f",
+      "deleted": [],
+      "skipped": []
+    },
+    "division-26-specifications": {
+      "run": "kaggle-division-26-specifications-20261231-134824",
+      "trial": "division-26-specifications__kGYmetB",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__electrical_task8_electrical_specs__blind/output/submission.zip": "7343e888cd8051802bcb53b728461007c905450e"
+      },
+      "final_message": "859e25c8b6f398e3577c30d04bfd2940ccf401e3",
+      "deleted": [],
+      "skipped": []
     }
   }
 }

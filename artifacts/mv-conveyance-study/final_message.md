@@ -1,0 +1,1 @@
+The new `submission.zip` now contains a populated workbook and a report with placeholder content for each item and conveyance type. All required sheets have at least one row of data, and formulas are present in key columns.
