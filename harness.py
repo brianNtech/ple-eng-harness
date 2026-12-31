@@ -221,6 +221,7 @@ async def _run_phase(
     phase_name: str = "phase",
     keep_messages: bool = False,
     max_turns: int | None = None,
+    require_file_edit: bool = False,
 ) -> tuple[str, list[dict[str, Any]]]:
   """Runs a single tool-calling phase using `agent`'s resilient streaming loop."""
   session = agent.session
@@ -241,6 +242,8 @@ async def _run_phase(
   t0 = time.monotonic()
   nudges, head = 0, ""
   turns = 0
+  edited_file = False
+  edit_nudged = False
   result_text = ""
   print(f"harness[{phase_name}]: START (max_turns={max_turns or 'unlimited'})", file=sys.stderr, flush=True)
   try:
@@ -289,6 +292,22 @@ async def _run_phase(
               ),
           })
           continue
+        if serve.visible(reply.text) and require_file_edit and not edited_file and not edit_nudged:
+          edit_nudged = True
+          print(
+              f"harness[{phase_name}] t{turns}: GUARD (replied without calling write_file/edit_file — nudging)",
+              file=sys.stderr,
+              flush=True,
+          )
+          agent.messages.append({
+              "role": "user",
+              "content": (
+                  "You replied without calling write_file or edit_file to"
+                  " actually modify the deliverable on disk. Apply the fixes"
+                  " to the file(s) right now, verify them, then summarize."
+              ),
+          })
+          continue
         if serve.visible(reply.text) or nudges >= 3:
           result_text = text or (session.final_message if final else "")
           print(
@@ -311,6 +330,8 @@ async def _run_phase(
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
+        if call["name"] in ("write_file", "edit_file"):
+          edited_file = True
         preview = str(args)[:180].replace("\n", " ")
         print(
             f"harness[{phase_name}] t{turns}: TOOL {call['name']} {preview}",
@@ -492,6 +513,7 @@ async def run(session: taskbridge.Session, agent_cls: Any) -> str:
         final=True,
         phase_name=f"fix-{round_idx}",
         keep_messages=True,
+        require_file_edit=True,
     )
     if updated:
       summary = updated
