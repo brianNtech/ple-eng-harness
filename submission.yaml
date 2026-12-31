@@ -13,13 +13,14 @@
 # limitations under the License.
 
 name: ple-eng-harness
-model_api: google-cloud/gemini-3.8-flash
+model_api: google-cloud/claude-opus-5-5
 install: >-
   uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   COMPACT_AT_TOKENS: "150000"
+  MAX_OUTPUT_TOKENS: "32000"
   HARNESS_MODE: "intake_work_verify"
   MAX_FIX_ROUNDS: "2"
   PLAN_SHARE: "0.10"

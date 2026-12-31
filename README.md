@@ -4,7 +4,7 @@ Open-source autonomous agent harness for **Google — Agent Harness on Physical-
 
 Built on top of the competition's `custom-openai` WebSocket server (`serve.py`), `ple-eng-harness` adds a modular orchestration and cross-provider compatibility layer (`harness.py`) focused on eliminating overhead, preventing tool-schema failures, and verifying deliverables independently from disk.
 
-- **Target Stage 2 model (`submission.yaml`):** `google-cloud/gemini-3.8-flash`
+- **Target Stage 2 model (`submission.yaml`):** `google-cloud/claude-opus-5-5` (maximum reasoning strength for top mean score on the Stage 2 Pareto frontier; zero forbidden parameters, native `cache_control` prompt caching and signed thinking block preservation in `serve.py`)
 - **License:** Apache-2.0 (`LICENSE`) for code/harness; CC BY 4.0 for Writeup and documentation
 
 ## Repository Structure
@@ -14,7 +14,7 @@ Built on top of the competition's `custom-openai` WebSocket server (`serve.py`),
 | `harness.py` | Orchestration (`intake_work_verify`, `plan_work_verify`, `plan_work`, `single`), zero-cost deterministic Python intake, fresh-context read-only verifier, compatibility shims, and live per-tool telemetry |
 | `serve.py` | WebSocket protocol server, streaming, MCP discovery, retries, and context compaction |
 | `taskbridge.py` | Serve protocol implementation (from the PLE kit) |
-| `submission.yaml` | Official model declaration (`google-cloud/gemini-3.8-flash`), build command, and harness environment settings |
+| `submission.yaml` | Official model declaration (`google-cloud/claude-opus-5-5`), build command, and harness environment settings |
 | `requirements.txt` | Pinned Python dependencies (`openai`, `websockets`) |
 | `artifacts/` | Validated dev outputs for `data-center-site-model` and `wind-diaphragm-shear` |
 | `LICENSE` | Apache-2.0 license |
@@ -69,6 +69,6 @@ To run `serve.py` directly on your host:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-MODEL_BASE_URL=http://localhost:4000/v1 MODEL_API_KEY=$MODEL_PROXY_KEY MODEL_NAME=gemini-3.8-flash PORT=8765 \
+MODEL_BASE_URL=http://localhost:4000/v1 MODEL_API_KEY=$MODEL_PROXY_KEY MODEL_NAME=claude-opus-5-5 PORT=8765 \
   .venv/bin/python serve.py
 ```
