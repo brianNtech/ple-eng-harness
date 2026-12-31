@@ -1,0 +1,42 @@
+{
+  "format": 1,
+  "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+  "created": "2026-12-31T04:39:24Z",
+  "harness": {
+    "name": "ple-eng-harness",
+    "model_api": "gpt-oss:20b",
+    "tree": null,
+    "commit": null,
+    "dirty": false
+  },
+  "tasks": {
+    "wind-diaphragm-shear": {
+      "run": "kaggle-wind-diaphragm-shear-20261231-123605",
+      "trial": "wind-diaphragm-shear__k7Qd2Ab",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "filesystem/final_batch4__structural_task5_wind_diaphragm_shear__blind/output/submission.zip": "82b1ca704f50fa3b7f501685262a7642f57915c4"
+      },
+      "final_message": "bae46b052f77f5748ddc00f4bed2f91b79f4b54e",
+      "deleted": [],
+      "skipped": []
+    },
+    "data-center-site-model": {
+      "run": "kaggle-data-center-site-model-20261231-112512",
+      "trial": "data-center-site-model__t5Pzyww",
+      "ended": "ok",
+      "reward": 0.0,
+      "tree": null,
+      "dev_set": "85ad6d96fbf76ee64d9fb6339b3bf342b07128a2ebadc0a10f008c95dac01a48",
+      "files": {
+        "app/files/frontier__DCBim__p6_002/submission/model.ifc": "60f9f8c86ac10a42a9df6ff4bb7ee4a3bd225d42"
+      },
+      "final_message": "6763eda9402fb55fbbc34e9b18f65cd4d7ba754b",
+      "deleted": [],
+      "skipped": []
+    }
+  }
+}
