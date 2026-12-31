@@ -1,101 +1,74 @@
-# custom-openai: full-featured custom harness on the OpenAI API
+# ple-eng-harness (`intake_work_verify` v4.4)
 
-The most complete reference harness in this repository. It talks to the model via the OpenAI Chat Completions API (the Responses API for OpenAI's GPT-6 models) using `MODEL_BASE_URL`, `MODEL_API_KEY`, and `MODEL_NAME`, so the exact same code runs against any `google-cloud/<id>` model (by default `google-cloud/gpt-oss-120b`) and, for local runs, against OpenAI or a model you serve ([`local-model`](../local-model/) uses `serve.py` unchanged). For a stripped-down version of the core loop in under 250 lines, see [`minimal`](../minimal/).
+Open-source autonomous agent harness for **Google — Agent Harness on Physical-Engineering's Last Exam (PLE)**.
 
-| File | Purpose |
+Built on top of the competition's `custom-openai` WebSocket server (`serve.py`), `ple-eng-harness` adds a modular orchestration and cross-provider compatibility layer (`harness.py`) focused on eliminating overhead, preventing tool-schema failures, and verifying deliverables independently from disk.
+
+- **Target Stage 2 model (`submission.yaml`):** `google-cloud/gemini-3.8-flash`
+- **License:** Apache-2.0 (`LICENSE`) for code/harness; CC BY 4.0 for Writeup and documentation
+
+## Repository Structure
+
+| Path | Purpose |
 |---|---|
-| `serve.py` | Agent loop, container and MCP tools, context compaction, and deadline management |
-| `taskbridge.py` | Serve protocol implementation (shared across Python samples) |
-| `requirements.txt` | Pinned `openai` and `websockets` dependencies |
-| `submission.yaml` | Model declaration, build command, and server startup command |
+| `harness.py` | Orchestration (`intake_work_verify`, `plan_work_verify`, `plan_work`, `single`), zero-cost deterministic Python intake, fresh-context read-only verifier, compatibility shims, and live per-tool telemetry |
+| `serve.py` | WebSocket protocol server, streaming, MCP discovery, retries, and context compaction |
+| `taskbridge.py` | Serve protocol implementation (from the PLE kit) |
+| `submission.yaml` | Official model declaration (`google-cloud/gemini-3.8-flash`), build command, and harness environment settings |
+| `requirements.txt` | Pinned Python dependencies (`openai`, `websockets`) |
+| `artifacts/` | Validated dev outputs for `data-center-site-model` and `wind-diaphragm-shear` |
+| `LICENSE` | Apache-2.0 license |
 
-## How it works
+## How It Works (`v4.4`)
 
-### Tools and MCP discovery
-The model gets four core tools that execute inside the task container: `bash`,
-`read_file`, `write_file` (with `append` support for large files), and
-`edit_file` (exact string replacement).
+1. **Deterministic Intake (0 LLM calls, ~0.1 s):** Runs one read-only Python snapshot from `session.workdir` (`os.chdir(session.workdir)`), lists files and byte sizes, reads `task.md`/`Task.md` and `templates/README.txt`, flags `90_archive/` and `SUPERSEDED` revisions, and persists `/tmp/_ple_intake.txt` so constraints survive context compaction.
+2. **Worker Agent (full tools + MCP):** Seeded with the task prompt and intake snapshot. Enforces code-first calculations (`.py` files via `write_file`), batched PDF/DXF/IFC inspection, and early deliverable checkpointing.
+3. **Fresh-Context Verifier (read-only):** Starts a clean conversation without the worker's confirmation bias, re-opens deliverables directly from disk, checks paths/formats/completeness, and returns `PASS` or a numbered gap list.
+4. **Targeted Fix Loop:** Resumes the worker with exact verifier gaps (up to `MAX_FIX_ROUNDS=2`), deadline-gated so every task ends cleanly with a `done` frame.
 
-When a task provides MCP servers (documents, spreadsheets, email, CAD, etc.),
-small catalogs (up to 128 total tools and under 40,000 characters of schema
-JSON) are exposed directly as function tools. When the catalog is larger, the
-prompt lists the available MCP servers and provides `mcp_find` and `mcp_call`
-tools so the model can search and invoke them on demand without bloating every
-prompt.
+### Cross-Provider Compatibility & Reliability Shims
+- **`edit_file` arg aliasing:** Maps `old_string`/`new_string` → `old_text`/`new_text` (saved 16+ retries on `nvidia/nemotron-3.5-super-vl:free`).
+- **Null-content coercion:** Converts `content: None` → `""` on tool-call-only assistant messages (eliminates strict-schema HTTP `400` errors on Cloudflare Workers AI).
+- **JSON error hinting:** When inline `bash` arguments fail JSON parsing, nudges the model to write `.py` files with `write_file`.
+- **Hidden-reasoning burnout guard:** Nudges empty tool-less turns (`0` visible chars + `0` tool calls) to immediately emit a concrete tool call.
+- **Hallucinated-fix completion guard:** Tracks whether `write_file` or `edit_file` ran during each `fix-N` round and nudges once if the model claims completion with zero edits.
 
-### GPT-6 on the Responses API
-In a local run on `openai/<model>`, OpenAI's GPT-6 models (such as
-`gpt-6-astra`) reject requests that combine function tools with
-`reasoning_effort` on `/v1/chat/completions`, so `serve.py` calls them through
-the Responses API at `max` effort (and automatically falls back to the Responses
-API if any other model returns that `400`). The harness keeps its internal
-message history in Chat Completions format and converts it on each call, passing
-`store: false` and round-tripping output items (including encrypted reasoning
-items) across turns. All other models, including `local-model`, use Chat
-Completions.
-
-### Streaming and deadline handling
-Every model call is streamed. Tool calls execute and return results along with
-the remaining time from `limits.agent_timeout_sec`. If a response is truncated
-at the token limit or empty, the harness prompts the model to continue and
-stitches truncated replies together.
-
-`serve.py` caps every `bash` command's timeout so it ends before the wrap-up
-window. Three minutes before the task deadline, it interrupts any in-flight
-stream and asks the model for its final summary. If time runs out before the summary finishes,
-whatever text has streamed so far is sent as `final_message`.
-
-### Retries and context compaction
-Assistant messages preserve provider-specific fields (such as Gemini thought
-signatures and Claude signed thinking blocks), and Claude calls mark the system
-prompt and newest message with `cache_control` for prompt caching. Timeouts,
-`429` rate limits, `5xx` errors, dropped connections, mid-stream errors, and
-streams that end without a finish reason are retried up to five times with
-backoff (`RETRY_WAITS`, 5 seconds to 2 minutes, stopping before the wrap-up
-window) without adding failed partial responses to the conversation. If an
-endpoint rejects `max_completion_tokens`, the harness falls back to `max_tokens`
-or lowers the requested limit automatically.
-
-To keep long runs within the context window, large tool outputs are head/tail
-truncated immediately. Once the prompt exceeds `COMPACT_AT_TOKENS` (or if the
-endpoint returns a context-length error), the harness first trims older tool
-outputs that the model has already seen. If the conversation is still too large,
-it asks the model to summarize older turns into concise notes while preserving
-Claude's signed thinking blocks on the recent turns kept in history.
-
-## Configuring the model
-
-```yaml
-model_api: google-cloud/gpt-oss-120b
-```
-
-A `google-cloud/<id>` entry contains no API key; the harness reads the key from
-environment variables. To switch models, set `model_api` to another
-`google-cloud/<id>` model. For a local run on your own OpenAI key, set
-`model_api: openai/<model>` and put `OPENAI_API_KEY` in your environment or
-`--env-file`; such an entry is not accepted for submission
-([`docs/models.md`](../../docs/models.md#your-own-model-local-runs-only)).
-
-Optional settings under `env:` in `submission.yaml`:
+## Configuration (`env:` in `submission.yaml`)
 
 | Variable | Default | Description |
 |---|---|---|
-| `MAX_OUTPUT_TOKENS` | `32000` | Max completion tokens per call (lowered automatically if the endpoint enforces a smaller cap). For GPT 6 Astra in a local run, whose reasoning counts toward it, set its maximum, `128000` |
-| `COMPACT_AT_TOKENS` | `150000` | Prompt token threshold that triggers context compaction (this sample sets `90000` for gpt-oss's 131,072-token window; raise it when you switch to a model with a larger one) |
-| `REASONING_EFFORT` | `max` or `high` | Reasoning level sent with each call. Defaults to `max` for Claude, GLM, GPT-6, and DeepSeek-V4, and `high` for the others. Set `xhigh` for Gemini 4 Neon, Gemini 4 Hydrogen, or Gemini Helium |
+| `HARNESS_MODE` | `intake_work_verify` | Ablation mode: `single`, `plan_work`, `plan_work_verify`, or `intake_work_verify` |
+| `MAX_FIX_ROUNDS` | `2` | Maximum fresh-context verify → fix rounds |
+| `COMPACT_AT_TOKENS` | `150000` | Prompt token threshold that triggers context compaction |
+| `MAX_OUTPUT_TOKENS` | `32000` | Max completion tokens per call (inherited from `serve.py`) |
+| `PLAN_SHARE` | `0.10` | Max fraction of task time for optional LLM planner mode |
+| `VERIFY_RESERVE_SHARE` | `0.20` | Fraction of task time reserved for verification and fix rounds |
+| `REASONING_EFFORT` | unset (uses `serve.py` default) | Optional override (`low`, `medium`, `high`, etc.) |
 
-## Debugging on your host
+## Local Dev Models Tested
 
-To run `serve.py` directly on your host outside Docker:
+Because Stage 1 local dev runs without sponsored proxy credits, experiments used free-tier APIs and self-hosted Kaggle T4×2 GPUs (Stage 2 runs exclusively on the declared `google-cloud/*` model via Google's proxy):
+
+| Model | Provider | Key Finding |
+|---|---|---|
+| `gemini-3.8-flash` | Google AI Studio (free, 20 req/d) | Slow TTFT (>20 s); `plan_work_verify` duplicated discovery |
+| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (free, 50 req/d) | Built VE-1 FEA engine; v4.2 cut runtime **35%** (`48.3 → 31.4 min`), **85–89% cache hit** |
+| `@cf/openai/gpt-oss-120b` | Cloudflare Workers AI (free, 10K neurons/d) | Exported `submission/model.ifc` in 15.3 min; fixed `content: null` HTTP `400` |
+| `gpt-oss:20b` | Kaggle T4×2 (Ollama, self-hosted) | **`97.7%` cache hit**, 62 turns at `medium` vs. refusal (`low`) & 98K burnout (`high`); verifier caught stub deliverables in 23–48 s |
+
+## Reproduce & Validate
+
+From the root of `google-research/ple`:
+
+```bash
+uv run python -m kit check ../ple-eng-harness
+uv run python -m kit artifacts ../ple-eng-harness
+```
+
+To run `serve.py` directly on your host:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-MODEL_BASE_URL=http://localhost:4000/v1 MODEL_API_KEY=$MODEL_PROXY_KEY MODEL_NAME=gpt-oss-120b PORT=8765 \
-    .venv/bin/python serve.py
-```
-
-Then connect `eval/run.py` to it from the competition repository:
-
-```bash
-uv run python eval/run.py --url ws://127.0.0.1:8765 --name custom-openai --tasks data-center-site-model
+MODEL_BASE_URL=http://localhost:4000/v1 MODEL_API_KEY=$MODEL_PROXY_KEY MODEL_NAME=gemini-3.8-flash PORT=8765 \
+  .venv/bin/python serve.py
 ```
