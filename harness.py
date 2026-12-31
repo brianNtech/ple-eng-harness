@@ -289,7 +289,7 @@ async def _run_phase(
               ),
           })
           continue
-        if serve.visible(reply.text) or nudges >= 2:
+        if serve.visible(reply.text) or nudges >= 3:
           result_text = text or (session.final_message if final else "")
           print(
               f"harness[{phase_name}] t{turns}: REPLY ({len(result_text)} chars)"
@@ -299,10 +299,15 @@ async def _run_phase(
           )
           break
         nudges += 1
-        agent.messages.append({
-            "role": "user",
-            "content": "Continue this phase and finish with your reply.",
-        })
+        nudge_msg = (
+            "Your last response spent its output budget on hidden reasoning and"
+            " produced no visible text or tool call. Stop overthinking: emit"
+            " ONE concrete tool call right now (write your Python script with"
+            " write_file, then run it with bash)."
+            if not serve.visible(reply.text)
+            else "Continue this phase and finish with your reply."
+        )
+        agent.messages.append({"role": "user", "content": nudge_msg})
         continue
       nudges, head = 0, ""
       for call, args in zip(reply.calls.values(), arguments):
